@@ -86,6 +86,14 @@ input:focus, select:focus { outline: 2px solid var(--brand); outline-offset: 1px
 .chip { display: inline-flex; align-items: center; gap: 4px; }
 .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .suggest[hidden] { display: none; }
+.numstrip { display: flex; flex-wrap: wrap; gap: 8px; }
+.numstrip .num { min-width: 44px; height: 44px; border-radius: 22px; border: 2px solid transparent; font-size: var(--t2); font-weight: 700; color: #fff; cursor: pointer; }
+.numstrip .num.ok { background: #2f8a4e; } .numstrip .num.warn { background: #b07f0c; } .numstrip .num.bad { background: #c43d33; }
+.numstrip .num[aria-pressed="true"] { background: #f4c542; color: #2b2206; border-color: var(--ink); }
+.swipe { position: relative; border-radius: 14px; overflow: hidden; background: var(--bad-bg); touch-action: pan-y; }
+.swipe-bg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; color: var(--bad-ink); font-weight: 700; font-size: var(--t2); }
+.swipe.armed { background: #c43d33; } .swipe.armed .swipe-bg { color: #fff; }
+.swipe-card { position: relative; margin: 0; touch-action: pan-y; user-select: none; }
 .suggest .pill { border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 12px; cursor: pointer; }
 .facegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
 .pick { all: unset; display: grid; gap: 2px; justify-items: center; font-size: var(--t1); cursor: pointer; border-radius: 10px; padding: 2px; }

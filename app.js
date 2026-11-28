@@ -543,7 +543,36 @@ async function shootLoop(draft, mode) {
 function allKids(draft) { return draft.photos.flatMap((p, pi) => p.kids.map(k => Object.assign(k, { photo: pi }))); }
 function qualityScreen(draft, headline) {
   const { el, main } = openPage(`${esc(draft.cls.name)} · 품질 확인`);
-  let pi = 0, sel = -1, adding = false, drag = null;
+  let pi = 0, sel = -1, adding = false, drag = null, tap = null;
+  /* removed faces can be brought back: shake the phone or press 되돌리기 */
+  const undo = [];
+  const off = () => draft.photos.slice(0, pi).reduce((s, q) => s + q.kids.length, 0);
+  const removeSel = () => {
+    if (sel < 0) return; const p = draft.photos[pi], no = off() + sel + 1;
+    undo.push({ pi, idx: sel, kid: p.kids[sel], no }); p.kids.splice(sel, 1); sel = -1;
+    if (navigator.vibrate) navigator.vibrate(30); paint(); toast(`${no}번을 뺐어요. 폰을 흔들면 되돌려요.`);
+  };
+  const restore = () => {
+    const u = undo.pop(); if (!u) return;
+    draft.photos[u.pi].kids.splice(u.idx, 0, u.kid); pi = u.pi; sel = u.idx;
+    if (navigator.vibrate) navigator.vibrate([40, 40, 40]); paint(); toast(`${u.no}번을 되돌렸어요.`);
+  };
+  let lastShake = 0, peaks = [];
+  const onMotion = e => {
+    if (!el.isConnected) { removeEventListener("devicemotion", onMotion); return; }
+    const a = e.accelerationIncludingGravity || e.acceleration; if (!a || a.x == null) return;
+    const g = Math.hypot(a.x, a.y, a.z) - (e.accelerationIncludingGravity ? 9.8 : 0), now = Date.now();
+    if (Math.abs(g) > 12) { peaks = peaks.filter(t => now - t < 700); peaks.push(now); }
+    if (peaks.length >= 3 && now - lastShake > 1200 && undo.length) { lastShake = now; peaks = []; restore(); }
+  };
+  let motionAsked = false;
+  const askMotion = () => {
+    if (motionAsked) return; motionAsked = true;
+    const D = window.DeviceMotionEvent;
+    /* iPhone asks once; other phones just send motion events */
+    addEventListener("devicemotion", onMotion);
+    if (D && typeof D.requestPermission === "function") D.requestPermission().catch(() => {});
+  };
   const recompute = () => {
     draft.photos.forEach(p => { gradeKids(p.kids, p.canvas.width, p.canvas.height); p.kids.forEach(k => { const r = regions(k.face); k.feat = { top: extract(p.canvas, clip(r.top, p.canvas.width, p.canvas.height) || r.top) }; }); });
     const kids = allKids(draft); draft.pairs = [];
@@ -571,25 +600,53 @@ function qualityScreen(draft, headline) {
       ${draft.photos.length > 1 ? seg("q-ph", draft.photos.map((_, i) => [String(i), `${i + 1}장째`]), String(pi)) : ""}
       ${q.issues.map(t => `<p class="note"><b>${esc(t)}</b></p>`).join("")}
       <div class="canvas-wrap"><canvas id="q-cv" aria-label="찍은 사진과 아이 칸"></canvas></div>
+      <p class="lbl">빼고 싶은 번호를 누른 뒤, 아래 카드를 옆으로 밀어 주세요</p>
+      <div class="numstrip" id="q-nums">${draft.photos[pi].kids.map((k, i) => `<button type="button" class="num ${k.grade}" data-i="${i}" aria-pressed="${i === sel}">${off() + i + 1}</button>`).join("")}</div>
+      ${undo.length ? `<div class="note row" id="q-undo"><span class="sp small">${undo[undo.length - 1].no}번을 뺐어요 · 폰을 흔들면 되돌려요</span><button class="btn sm" id="q-undo-btn" type="button">되돌리기</button></div>` : ""}
+      <div id="q-detail">${sel >= 0 ? (() => { const p = draft.photos[pi], k = p.kids[sel], r = regions(k.face); return `<div class="swipe" id="q-swipe"><div class="swipe-bg"><span>빼기</span><span>빼기</span></div><div class="card swipe-card"><div class="row"><img class="thumb" src="${cropURL(p.canvas, clip(r.face, p.canvas.width, p.canvas.height) || r.face, 120)}" alt="${off() + sel + 1}번 얼굴"><div class="sp"><span class="pill ${k.grade}">${off() + sel + 1}번</span> <b>${k.grade === "ok" ? "좋아요" : esc(k.reasons.join(", "))}</b><div class="chips">${chipsHTML(describe(k.feat.top))}</div></div></div><p class="small muted">← 옆으로 밀면 빠져요 →</p></div></div>`; })() : ""}</div>
       <div class="btns"><button class="btn sm ${adding ? "tag" : ""}" id="q-add" type="button">${adding ? "사진에서 아이를 감싸 그려 주세요" : "빠진 아이 칸 그리기"}</button><button class="btn sm" id="q-del" type="button" ${sel < 0 ? "disabled" : ""}>고른 칸 빼기 (아이 아님)</button></div>
-      <div id="q-detail"></div>
       ${kids.some(k => k.grade !== "ok") || draft.pairs.length ? `<div class="card list">${kids.map((k, i) => k.grade === "ok" ? "" : `<div><span class="pill ${k.grade}">${i + 1}번</span><span class="sp small">${esc(k.reasons.join(", "))}</span></div>`).join("")}
         ${draft.pairs.map(([a, b]) => `<div><span class="pill warn">${a + 1}번·${b + 1}번</span><span class="sp small">옷이 비슷해요 (${esc(describe(kids[a].feat.top).text)}). 하교 때 바뀌지 않게 알려 드릴게요.</span></div>`).join("")}</div>` : ""}
       <div class="btns"><button class="btn" id="q-more" type="button">한 장 더 찍기</button><button class="btn primary" id="q-next" type="button">다음: 외투 확인</button></div>`;
     draw();
     if (draft.photos.length > 1) bindSeg(main, "q-ph", v => { pi = +v; sel = -1; paint(); });
     const cv = main.querySelector("#q-cv");
+    /* photo: tap a box to select it; swipe sideways on the selected box to remove it */
     cv.addEventListener("pointerdown", e => {
-      const pt = canvasPoint(cv, e), p = draft.photos[pi];
+      askMotion();
+      const pt = canvasPoint(cv, e);
       if (adding) { drag = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y }; cv.setPointerCapture(e.pointerId); return; }
-      let hit = -1; p.kids.forEach((k, i) => { const r = regions(k.face).person; if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h && (hit < 0 || k.face.w > p.kids[hit].face.w)) hit = i; });
-      sel = hit === sel ? -1 : hit; paint();
-      if (sel >= 0) { const k = p.kids[sel], off = draft.photos.slice(0, pi).reduce((s, q) => s + q.kids.length, 0); main.querySelector("#q-detail").innerHTML = `<div class="card"><div class="row"><span class="pill ${k.grade}">${off + sel + 1}번</span><b class="sp">${k.grade === "ok" ? "좋아요" : esc(k.reasons.join(", "))}</b></div><div class="chips">${chipsHTML(describe(k.feat.top))}</div></div>`; }
+      tap = { x: e.clientX, y: e.clientY, pt }; cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener("pointermove", e => { if (!drag) return; const pt = canvasPoint(cv, e); drag.x1 = pt.x; drag.y1 = pt.y; draw(); });
-    cv.addEventListener("pointerup", () => { if (!drag) return; const b = { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }; drag = null; if (b.w > 15 && b.h > 25) { draft.photos[pi].kids.push({ face: faceFromBox(b) }); adding = false; } paint(); });
+    cv.addEventListener("pointerup", e => {
+      if (tap) {
+        const dx = e.clientX - tap.x, dy = e.clientY - tap.y, pt = tap.pt, p = draft.photos[pi]; tap = null;
+        let hit = -1; p.kids.forEach((k, i) => { const r = regions(k.face).person; if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h && (hit < 0 || k.face.w > p.kids[hit].face.w)) hit = i; });
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && hit >= 0 && hit === sel) { removeSel(); return; }
+        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) { sel = hit === sel ? -1 : hit; paint(); }
+        return;
+      }
+      if (!drag) return; const b = { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }; drag = null; if (b.w > 15 && b.h > 25) { draft.photos[pi].kids.push({ face: faceFromBox(b) }); adding = false; } paint(); });
     main.querySelector("#q-add").addEventListener("click", () => { adding = !adding; sel = -1; paint(); });
-    main.querySelector("#q-del").addEventListener("click", () => { if (sel < 0) return; draft.photos[pi].kids.splice(sel, 1); sel = -1; paint(); });
+    main.querySelector("#q-del").addEventListener("click", () => { askMotion(); removeSel(); });
+    main.querySelectorAll("#q-nums [data-i]").forEach(b => b.addEventListener("click", () => {
+      askMotion(); const i = +b.dataset.i; sel = i === sel ? -1 : i; paint();
+      if (sel >= 0) main.querySelector("#q-swipe")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }));
+    main.querySelector("#q-undo-btn")?.addEventListener("click", restore);
+    const sw = main.querySelector("#q-swipe");
+    if (sw) {
+      const card = sw.querySelector(".swipe-card"); let sx = null, dx = 0;
+      card.addEventListener("pointerdown", e => { askMotion(); sx = e.clientX; dx = 0; card.setPointerCapture(e.pointerId); card.style.transition = "none"; });
+      card.addEventListener("pointermove", e => { if (sx == null) return; dx = e.clientX - sx; card.style.transform = `translateX(${dx}px)`; sw.classList.toggle("armed", Math.abs(dx) > sw.clientWidth * 0.35); });
+      const end = () => {
+        if (sx == null) return; sx = null; card.style.transition = "transform .18s";
+        if (Math.abs(dx) > sw.clientWidth * 0.35) { card.style.transform = `translateX(${dx > 0 ? "" : "-"}110%)`; setTimeout(removeSel, 160); }
+        else { card.style.transform = ""; sw.classList.remove("armed"); }
+      };
+      card.addEventListener("pointerup", end); card.addEventListener("pointercancel", end);
+    }
     main.querySelector("#q-more").addEventListener("click", () => { closeLayer(el); shootLoop(draft); });
     main.querySelector("#q-next").addEventListener("click", () => { if (!allKids(draft).length) { toast("아이가 한 명도 없어요. 칸을 그려 주세요."); return; } outerAsk(draft, el); });
   };
