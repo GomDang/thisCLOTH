@@ -1,0 +1,16 @@
+{
+  "name": "이옷누구꺼야",
+  "short_name": "이옷누구꺼야",
+  "description": "방과후 수업 사진으로 분실 옷과 바뀐 옷의 주인을 찾는 앱. 모든 기록은 이 폰에만 저장돼요.",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef2f1",
+  "theme_color": "#1f5c55",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
