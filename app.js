@@ -320,6 +320,25 @@ function toCanvas(img, max) { const w0 = img.naturalWidth || img.videoWidth || i
 function pickFile(capture) { return new Promise(res => { const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; if (capture) i.setAttribute("capture", "environment"); i.onchange = () => res(i.files[0] || null); i.click(); }); }
 function canvasPoint(cv, e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
 function labelScale(cv) { const r = cv.getBoundingClientRect(); return r.width ? cv.width / r.width : 1; }
+/* autocomplete for text fields: earlier values appear as buttons under the field (works the same on Android and iPhone) */
+const uniq = a => [...new Set(a.map(v => String(v || "").trim()).filter(Boolean))];
+function pastValues(key) {
+  const fromCls = S.classes.map(c => c[key]), fromSes = key === "name" || key === "place" ? S.sessions.filter(x => !x.sample).sort((a, b) => b.takenAt - a.takenAt).map(x => x[key]) : [];
+  return uniq([...fromSes, ...fromCls]);
+}
+function suggest(input, values, onPick) {
+  if (!input || !values.length) return;
+  input.setAttribute("autocomplete", "off");
+  const box = document.createElement("div"); box.className = "suggest"; box.hidden = true; input.after(box);
+  const show = () => {
+    const q = input.value.trim().toLowerCase().replace(/\s+/g, "");
+    const hit = values.filter(v => { const t = v.toLowerCase().replace(/\s+/g, ""); return !q || (t.includes(q) && t !== q); }).slice(0, 6);
+    box.innerHTML = hit.map(v => `<button type="button" class="pill">${esc(v)}</button>`).join(""); box.hidden = !hit.length;
+    box.querySelectorAll("button").forEach((b, i) => b.addEventListener("pointerdown", e => { e.preventDefault(); input.value = hit[i]; box.hidden = true; if (onPick) onPick(hit[i]); }));
+  };
+  input.addEventListener("focus", show); input.addEventListener("input", show);
+  input.addEventListener("blur", () => setTimeout(() => { box.hidden = true; }, 150));
+}
 function armTwice(btn, label, armed, fn) { btn.addEventListener("click", () => { if (btn.dataset.armed) { fn(); return; } btn.dataset.armed = "1"; btn.textContent = armed; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = label; } }, 3500); }); }
 function todayClasses() { const d = new Date().getDay(); return S.classes.filter(c => (c.days || []).includes(d)).sort((a, b) => (toMin(a.start) ?? 0) - (toMin(b.start) ?? 0)); }
 function sessionFor(cls, day = ymd(new Date())) { return S.sessions.filter(s => s.classId === cls.id && s.date === day).sort((a, b) => b.takenAt - a.takenAt)[0]; }
@@ -390,6 +409,13 @@ function chooseClass() {
         <button class="btn primary" id="q-go" type="button">이 수업으로 찍기</button></div>
       <button class="btn ghost" id="q-cancel" type="button">취소</button>`);
     sh.querySelectorAll("[data-cid]").forEach(b => b.addEventListener("click", () => { closeLayer(sh); res({ cls: S.classes.find(c => c.id === b.dataset.cid) }); }));
+    /* picking a known class name also fills its place and size when they are empty */
+    suggest(sh.querySelector("#q-name"), pastValues("name"), v => {
+      const c = S.classes.find(x => x.name === v) || S.sessions.find(x => x.name === v && !x.sample);
+      if (!c) return; const pl = sh.querySelector("#q-place"), sz = sh.querySelector("#q-size");
+      if (!pl.value && c.place) pl.value = c.place; if (!sz.value && (c.size || c.expected)) sz.value = c.size || c.expected;
+    });
+    suggest(sh.querySelector("#q-place"), pastValues("place"));
     sh.querySelector("#q-go").addEventListener("click", () => {
       const name = sh.querySelector("#q-name").value.trim(), place = sh.querySelector("#q-place").value.trim(), size = +sh.querySelector("#q-size").value;
       if (!name || !size) { toast("수업명과 참가 인원을 넣어 주세요."); return; }
@@ -438,11 +464,13 @@ async function takePhoto(title, expectedRef, mode, source = "camera") {
       <div class="stage"><video playsinline muted autoplay></video><canvas class="overlay"></canvas></div>
       <div class="foot">
         ${mode === "main" ? `<div class="row"><div class="counter" id="cnt"><span class="big">–</span><b>/ ${expectedRef.n}명</b></div><span class="sp"></span><span class="small">오늘 인원</span><span class="stepper"><button type="button" data-d="-1" aria-label="한 명 줄이기">−</button><b id="exp">${expectedRef.n}</b><button type="button" data-d="1" aria-label="한 명 늘리기">+</button></span></div>
-        <p class="small" id="hint">얼굴 수를 세는 중이에요.</p>` : `<p class="small">책상 위나 손에 든 옷이 보이게, 같은 자리에서 찍어 주세요.</p>`}
+        <p class="small" id="hint">구도를 잡아 주세요. 잠시 뒤에 얼굴 수를 세요.</p>` : `<p class="small">책상 위나 손에 든 옷이 보이게, 같은 자리에서 찍어 주세요.</p>`}
         <div class="row" style="justify-content:center;gap:24px"><button class="btn ghost sm" data-file type="button">사진 불러오기</button><button class="shutter" type="button" aria-label="찍기"></button><span style="width:96px"></span></div>
       </div>`, "camera");
     const video = el.querySelector("video"), ov = el.querySelector(".overlay"), ox = ov.getContext("2d");
     video.srcObject = stream; let live = true, busy = false;
+    /* no counting for the first 2 seconds: the teacher is still framing the shot */
+    const t0 = performance.now();
     const stop = () => { live = false; stream.getTracks().forEach(t => t.stop()); closeLayer(el); };
     el.querySelector("[data-x]").addEventListener("click", () => { stop(); res(null); });
     el.querySelector("[data-file]").addEventListener("click", async () => { const f = await pickFile(false); if (!f) return; stop(); try { res(toCanvas(await loadImageFile(f), 1600)); } catch (e) { res(null); } });
@@ -450,7 +478,8 @@ async function takePhoto(title, expectedRef, mode, source = "camera") {
     el.querySelector(".shutter").addEventListener("click", () => { const c = document.createElement("canvas"); const s = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight)); c.width = Math.round(video.videoWidth * s); c.height = Math.round(video.videoHeight * s); c.getContext("2d").drawImage(video, 0, 0, c.width, c.height); if (navigator.vibrate) navigator.vibrate(30); stop(); res(c); });
     const tick = async () => {
       if (!live) return;
-      if (mode === "main" && modelState === "ready" && video.videoWidth && !busy) {
+      if (mode === "main" && performance.now() - t0 < 2000) el.querySelector("#hint").textContent = "구도를 잡아 주세요. 잠시 뒤에 얼굴 수를 세요.";
+      else if (mode === "main" && modelState === "ready" && video.videoWidth && !busy) {
         busy = true;
         try {
           const faces = await detectQuick(video);
@@ -464,7 +493,7 @@ async function takePhoto(title, expectedRef, mode, source = "camera") {
         } catch (e) { /* keep camera usable */ }
         busy = false;
       } else if (mode === "main" && modelState !== "ready") el.querySelector("#hint").textContent = modelState === "failed" ? "얼굴 세기를 쓸 수 없어요. 찍은 뒤에 확인해요." : "얼굴 인식 준비 중이에요 (처음 한 번 약 6MB).";
-      setTimeout(tick, 350);
+      setTimeout(tick, 700);
     };
     tick();
   });
@@ -898,6 +927,7 @@ function editClass(c) {
     <div class="grid2"><div class="field"><label for="e-teacher">강사</label><input id="e-teacher" type="text" value="${esc(c.teacher)}"></div><div class="field"><label for="e-target">대상</label><input id="e-target" type="text" value="${esc(c.target)}"></div></div>
     <div class="field"><label for="e-memo">메모</label><input id="e-memo" type="text" value="${esc(c.memo)}"></div>
     <button class="btn primary" id="e-save" type="button">저장</button>${isNew ? "" : `<button class="btn ghost" id="e-del" type="button">이 수업 지우기</button>`}`);
+  [["#e-name", "name"], ["#e-place", "place"], ["#e-teacher", "teacher"], ["#e-target", "target"], ["#e-memo", "memo"]].forEach(([id, k]) => suggest(sh.querySelector(id), pastValues(k).filter(v => v !== c[k])));
   sh.querySelectorAll("#e-days button").forEach(b => b.addEventListener("click", () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"))));
   sh.querySelector("#e-save").addEventListener("click", async () => {
     const g = id => sh.querySelector(id).value.trim();
