@@ -193,7 +193,7 @@ const chipsHTML = d => d.colors.map(c => `<span class="chip"><span class="sw" st
 const gradeOf = p => p >= 0.7 ? ["유력", "ok"] : p >= 0.5 ? ["가능", "warn"] : ["낮음", ""];
 
 /* ================= face detection ================= */
-let modelsP = null, modelState = "idle";
+let modelsP = null, modelState = "idle", faceReady = false;
 function loadModels() {
   if (!modelsP) {
     modelState = "loading";
@@ -208,8 +208,6 @@ function loadModels() {
         for (const u of MODEL_SRC) { try { await net.loadFromUri(u); ok = true; break; } catch (e) {} }
         if (!ok) throw new Error("model");
       }
-      /* warm-up: the first inference compiles shaders, so do it before the teacher takes a photo */
-      try { const w = document.createElement("canvas"); w.width = w.height = 128; await faceapi.detectAllFaces(w, new faceapi.SsdMobilenetv1Options()); } catch (e) {}
       modelState = "ready";
     })();
     modelsP.catch(() => { modelsP = null; modelState = "failed"; });
@@ -400,17 +398,35 @@ function chooseClass() {
     sh.querySelector("#q-cancel").addEventListener("click", () => { closeLayer(sh); res(null); });
   });
 }
+/* step after the class: take a new photo or choose one already in the phone's gallery */
+function chooseSource(cls) {
+  return new Promise(res => {
+    const sh = sheet(`<h2>${esc(cls.name)} · 사진</h2>
+      <p class="muted">${esc(cls.place || "")}${cls.place ? " · " : ""}${cls.size || "?"}명</p>
+      <button class="btn primary" id="src-cam" type="button">사진 촬영</button>
+      <button class="btn" id="src-pick" type="button">사진 선택 (갤러리)</button>
+      <button class="btn ghost" id="src-cancel" type="button">취소</button>`);
+    setTimeout(() => loadModels().catch(() => {}), 300);
+    sh.querySelector("#src-cam").addEventListener("click", () => { closeLayer(sh); res("camera"); });
+    sh.querySelector("#src-pick").addEventListener("click", () => { closeLayer(sh); res("pick"); });
+    sh.querySelector("#src-cancel").addEventListener("click", () => { closeLayer(sh); res(null); });
+  });
+}
 async function startCapture(opt = {}) {
   await reload();
   let cls = opt.classId ? S.classes.find(c => c.id === opt.classId) : null;
   if (!cls && !opt.forcePick) { const nm = nowMin(); cls = todayClasses().find(c => !sessionFor(c) && Math.abs((toMin(c.start) ?? 9999) - nm) <= 30) || null; }
   if (!cls) { const r = await chooseClass(); if (!r) return; cls = r.cls; }
-  const draft = { cls, expected: +cls.size || 0, photos: [], takenAt: Date.now() };
-  loadModels().catch(() => {});
+  const source = await chooseSource(cls); if (!source) return;
+  const draft = { cls, expected: +cls.size || 0, photos: [], takenAt: Date.now(), source };
   shootLoop(draft, "main");
 }
 /* camera screen: live face count when the browser allows the camera, otherwise the phone camera app */
-async function takePhoto(title, expectedRef, mode) {
+async function takePhoto(title, expectedRef, mode, source = "camera") {
+  if (source === "pick") {
+    const f = await pickFile(false); if (!f) return null;
+    try { return toCanvas(await loadImageFile(f), 1600); } catch (e) { toast("사진을 열지 못했어요."); return null; }
+  }
   let stream = null;
   try { if (navigator.mediaDevices?.getUserMedia) stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }); } catch (e) { stream = null; }
   if (!stream) {
@@ -455,13 +471,15 @@ async function takePhoto(title, expectedRef, mode) {
 }
 async function shootLoop(draft, mode) {
   const ref = { n: draft.expected };
-  const canvas = await takePhoto(`${draft.cls.name} · ${draft.photos.length + 1}장째`, ref, "main");
+  const canvas = await takePhoto(`${draft.cls.name} · ${draft.photos.length + 1}장째`, ref, "main", draft.source);
   draft.expected = ref.n;
   if (!canvas) { if (draft.photos.length) qualityScreen(draft); return; }
   const t0 = performance.now();
-  const wait = openLayer(`<div class="panel"><div class="status busy">얼굴을 세는 중이에요…</div></div>`, "sheet");
+  const first = !faceReady;
+  const wait = openLayer(`<div class="panel"><div class="status busy">얼굴을 세는 중이에요…</div>${first ? `<p class="small muted">처음 한 번은 얼굴 인식을 준비하느라 조금 더 걸려요.</p>` : ""}</div>`, "sheet");
+  await new Promise(r => setTimeout(r, 50));
   let faces = [];
-  try { faces = await detectFast(canvas); } catch (e) { closeLayer(wait); toast("얼굴 인식을 불러오지 못했어요. 인터넷 연결을 확인해 주세요."); faces = null; }
+  try { faces = await detectFast(canvas); faceReady = true; } catch (e) { closeLayer(wait); toast("얼굴 인식을 불러오지 못했어요. 인터넷 연결을 확인해 주세요."); faces = null; }
   closeLayer(wait);
   const ms = Math.round(performance.now() - t0);
   const photo = { canvas, kids: (faces || []).map(f => ({ face: f })), quality: photoQuality(canvas) };
@@ -560,7 +578,7 @@ function outerAsk(draft, qEl) {
   sh.querySelector("#o-skip").addEventListener("click", () => { closeLayer(sh); saveDraft(draft, qEl); });
   sh.querySelector("#o-shoot").addEventListener("click", async () => {
     closeLayer(sh);
-    const canvas = await takePhoto("외투 사진 · 같은 자리에서", { n: 0 }, "outer"); if (!canvas) return;
+    const canvas = await takePhoto("외투 사진 · 같은 자리에서", { n: 0 }, "outer", draft.source); if (!canvas) return;
     const wait = openLayer(`<div class="panel"><div class="status busy">외투를 찾는 중이에요…</div></div>`, "sheet");
     let faces = []; try { faces = await detectFaces(canvas); } catch (e) { faces = []; }
     pairOuter(draft, canvas, faces); closeLayer(wait); outerScreen(draft, qEl);
@@ -1050,7 +1068,8 @@ async function seedSample() {
   await reload(); await purge(); await seedSample(); await render();
   setInterval(async () => { await reload(); await purge(); checkLeave(); }, 30000);
   setTimeout(checkLeave, 1500);
-  setTimeout(() => loadModels().catch(() => {}), 2000);
+  /* models are NOT loaded at start: loading and first use block the phone for a few seconds,
+     which froze typing on the first run (V0.1.0). They load at the "사진 촬영 / 사진 선택" step. */
   if ("serviceWorker" in navigator && location.protocol === "https:" && !location.hostname.endsWith("claude.ai") && !location.hostname.endsWith("claudeusercontent.com")) {
     try { navigator.serviceWorker.register("sw.js").catch(() => {}); } catch (e) { /* not available here */ }
   }
