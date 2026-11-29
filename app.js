@@ -258,8 +258,8 @@ function regions(f) {
   return {
     face: { x: cx - f.w * 0.85, y: f.y - f.h * 0.45, w: f.w * 1.7, h: f.h * 1.7 },
     person: { x: cx - f.w * 1.8, y: f.y - f.h * 0.4, w: f.w * 3.6, h: f.h * 5.6 },
-    top: { x: cx - f.w * 1.05, y: f.y + f.h * 1.4, w: f.w * 2.1, h: f.h * 1.8 },
-    bottom: { x: cx - f.w * 0.8, y: f.y + f.h * 3.6, w: f.w * 1.6, h: f.h * 1.8 },
+    /* clothing = a small patch of the upper body only (chest), so neighbours and background stay out (V0.1.4) */
+    top: { x: cx - f.w * 0.65, y: f.y + f.h * 1.45, w: f.w * 1.3, h: f.h * 1.1 },
     outer: { x: cx - f.w * 1.5, y: f.y + f.h * 1.3, w: f.w * 3.0, h: f.h * 3.2 }
   };
 }
@@ -293,7 +293,7 @@ function gradeKids(kids, W, H) {
     if (k.face.manual) { reasons.push("얼굴이 안 보여요 (직접 그린 칸)"); level = Math.max(level, 1); }
     else if (k.face.w < 28) { reasons.push("얼굴이 작게 찍혔어요"); level = Math.max(level, 1); }
     if (topIn < 0.6) { reasons.push("옷이 사진 밖으로 나갔어요"); level = 2; }
-    else if (r.top.w * Math.min(1, topIn) < 50) { reasons.push("옷이 너무 작게 찍혔어요"); level = 2; }
+    else if (r.top.w * Math.min(1, topIn) < 32) { reasons.push("옷이 너무 작게 찍혔어요"); level = 2; }
     let cover = 0;
     kids.forEach(o => { if (o === k || o.face.w <= k.face.w * 0.9) return; const ro = regions(o.face); const a = { x: ro.face.x, y: ro.face.y, w: ro.face.w, h: ro.face.h + ro.top.h }; const x1 = Math.max(a.x, r.top.x), y1 = Math.max(a.y, r.top.y), x2 = Math.min(a.x + a.w, r.top.x + r.top.w), y2 = Math.min(a.y + a.h, r.top.y + r.top.h); cover += Math.max(0, x2 - x1) * Math.max(0, y2 - y1); });
     const cr = cover / (r.top.w * r.top.h);
@@ -526,7 +526,7 @@ async function shootLoop(draft, mode) {
       <div class="btns"><button class="btn primary" id="r-go" type="button">품질 확인으로</button></div>`;
     return `<p class="big" style="color:var(--${less ? "bad" : "warn"})">${found} / ${exp}명</p>
     <h2>${less ? `${exp - found}명이 안 보여요` : `${found - exp}명이 더 보여요`}</h2>
-    <p class="muted">${less ? "뒤를 돌았거나 가려진 아이가 있어요. 모두 앞을 보게 하고 다시 찍어 주세요." : "선생님이나 다른 사람이 찍혔을 수 있어요. 다음 화면에서 얼굴을 눌러 뺄 수 있어요."}${draft.photos.length > 1 ? ` (사진 ${draft.photos.length}장 합계)` : ""}</p>
+    <p class="muted">${less ? "뒤를 돌았거나 가려진 아이가 있어요. 모두 앞을 보게 하고 다시 찍어 주세요." : "선생님이나 다른 사람이 찍혔을 수 있어요. 다음 화면에서 번호를 눌러 뺄 수 있어요."}${draft.photos.length > 1 ? ` (사진 ${draft.photos.length}장 합계)` : ""}</p>
     ${less ? `<button class="btn danger" id="r-retake" type="button">다시 찍기</button>` : ""}
     <div class="btns"><button class="btn" id="r-more" type="button">한 장 더 (나눠 찍기)</button><button class="btn ${less ? "" : "primary"}" id="r-go" type="button">이대로 진행</button></div>
     <p class="small muted">찍은 뒤 ${(ms / 1000).toFixed(1)}초에 확인했어요.${tilesDone ? "" : " 뒷줄의 작은 얼굴을 더 찾는 중이에요…"}</p>`;
@@ -583,10 +583,14 @@ function qualityScreen(draft, headline) {
     const ls = labelScale(cv) || 1, offset = draft.photos.slice(0, pi).reduce((s, q) => s + q.kids.length, 0);
     p.kids.forEach((k, i) => {
       const r = regions(k.face), col = { ok: "#2f8a4e", warn: "#d39b12", bad: "#c43d33" }[k.grade], on = i === sel;
-      x.lineWidth = (on ? 4 : 2.5) * ls; x.strokeStyle = on ? "#f4c542" : col; x.strokeRect(r.person.x, r.person.y, r.person.w, Math.min(r.person.h, p.canvas.height - r.person.y));
-      x.fillStyle = "rgba(244,197,66,.22)"; x.fillRect(r.top.x, r.top.y, r.top.w, r.top.h);
-      const lab = String(offset + i + 1), fs = 14 * ls; x.font = `700 ${fs}px sans-serif`; const tw = x.measureText(lab).width + fs * 0.6;
-      x.fillStyle = on ? "#f4c542" : col; const ly = Math.max(fs * 1.3, r.person.y), lx = Math.max(0, r.person.x); x.fillRect(lx, ly - fs * 1.3, tw, fs * 1.3); x.fillStyle = on ? "#2b2206" : "#fff"; x.fillText(lab, lx + fs * 0.3, ly - fs * 0.3);
+      /* face = circle, clothing = small square on the chest, number above the circle */
+      const fc = { x: k.face.x + k.face.w / 2, y: k.face.y + k.face.h / 2, r: Math.max(k.face.w, k.face.h) * 0.62 };
+      x.lineWidth = (on ? 4 : 2.5) * ls; x.strokeStyle = on ? "#f4c542" : col;
+      x.beginPath(); x.arc(fc.x, fc.y, fc.r, 0, Math.PI * 2); x.stroke();
+      x.fillStyle = on ? "rgba(244,197,66,.35)" : "rgba(255,255,255,.18)"; x.fillRect(r.top.x, r.top.y, r.top.w, r.top.h); x.strokeRect(r.top.x, r.top.y, r.top.w, r.top.h);
+      const lab = String(offset + i + 1), fs = 14 * ls; x.font = `700 ${fs}px sans-serif`; const tw = x.measureText(lab).width + fs * 0.6, th = fs * 1.3;
+      const lx = Math.min(Math.max(0, fc.x - tw / 2), p.canvas.width - tw), ly = Math.max(th, fc.y - fc.r - 2 * ls);
+      x.fillStyle = on ? "#f4c542" : col; x.fillRect(lx, ly - th, tw, th); x.fillStyle = on ? "#2b2206" : "#fff"; x.fillText(lab, lx + fs * 0.3, ly - fs * 0.3);
     });
     if (drag) { x.lineWidth = 3 * ls; x.strokeStyle = "#f4c542"; x.strokeRect(Math.min(drag.x0, drag.x1), Math.min(drag.y0, drag.y1), Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0)); }
   };
@@ -611,22 +615,16 @@ function qualityScreen(draft, headline) {
     draw();
     if (draft.photos.length > 1) bindSeg(main, "q-ph", v => { pi = +v; sel = -1; paint(); });
     const cv = main.querySelector("#q-cv");
-    /* photo: tap a box to select it; swipe sideways on the selected box to remove it */
+    /* the photo only reacts in "빠진 아이 칸 그리기" mode, so scrolling over it never changes anything.
+       Faces are chosen with the number buttons (V0.1.4). */
+    cv.parentElement.classList.toggle("drawing", adding);
     cv.addEventListener("pointerdown", e => {
-      askMotion();
+      if (!adding) return;
       const pt = canvasPoint(cv, e);
-      if (adding) { drag = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y }; cv.setPointerCapture(e.pointerId); return; }
-      tap = { x: e.clientX, y: e.clientY, pt }; cv.setPointerCapture(e.pointerId);
+      drag = { x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y }; cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener("pointermove", e => { if (!drag) return; const pt = canvasPoint(cv, e); drag.x1 = pt.x; drag.y1 = pt.y; draw(); });
     cv.addEventListener("pointerup", e => {
-      if (tap) {
-        const dx = e.clientX - tap.x, dy = e.clientY - tap.y, pt = tap.pt, p = draft.photos[pi]; tap = null;
-        let hit = -1; p.kids.forEach((k, i) => { const r = regions(k.face).person; if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h && (hit < 0 || k.face.w > p.kids[hit].face.w)) hit = i; });
-        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5 && hit >= 0 && hit === sel) { removeSel(); return; }
-        if (Math.abs(dx) < 12 && Math.abs(dy) < 12) { sel = hit === sel ? -1 : hit; paint(); }
-        return;
-      }
       if (!drag) return; const b = { x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }; drag = null; if (b.w > 15 && b.h > 25) { draft.photos[pi].kids.push({ face: faceFromBox(b) }); adding = false; } paint(); });
     main.querySelector("#q-add").addEventListener("click", () => { adding = !adding; sel = -1; paint(); });
     main.querySelector("#q-del").addEventListener("click", () => { askMotion(); removeSel(); });
@@ -710,10 +708,8 @@ async function saveDraft(draft, qEl) {
   const sid = uid(), kids = allKids(draft), date = ymd(new Date(draft.takenAt));
   const recs = kids.map((k, i) => {
     const p = draft.photos[k.photo], r = regions(k.face), W = p.canvas.width, H = p.canvas.height;
-    const bottomOk = inside(r.bottom, W, H) > 0.8;
     const rec = { id: sid + "-" + i, sessionId: sid, no: i + 1, photo: k.photo + 1, grade: k.grade, reasons: k.reasons,
       face: cropURL(p.canvas, r.face, 160), crops: { top: cropURL(p.canvas, r.top, 200) }, feats: { top: k.feat.top } };
-    if (bottomOk) { rec.crops.bottom = cropURL(p.canvas, r.bottom, 200); rec.feats.bottom = extract(p.canvas, clip(r.bottom, W, H)); }
     if (k.outer && k.outer.has) { rec.crops.outer = k.outer.crop; rec.feats.outer = k.outer.feat; }
     return rec;
   });
@@ -760,24 +756,23 @@ function drawFindBody() {
 }
 function itemEditor(src, ctx) {
   const { el, main } = openPage(ctx.kind === "lost" ? "옷 영역과 조건" : "들고 온 옷");
-  const st = { box: { x: src.width * 0.18, y: src.height * 0.18, w: src.width * 0.64, h: src.height * 0.64 }, drag: null, type: ctx.type || "top", range: "5", cls: "" };
+  const st = { box: { x: src.width * 0.18, y: src.height * 0.18, w: src.width * 0.64, h: src.height * 0.64 }, drag: null, type: "cloth", range: "5", cls: "" };
   const names = [...new Set(S.sessions.map(s => s.name))];
-  main.innerHTML = `<div class="canvas-wrap"><canvas id="i-cv" aria-label="옷 사진"></canvas></div><p class="note">노란 칸이 옷만 감싸도록 사진 위에서 끌어서 다시 그려 주세요.</p>
+  main.innerHTML = `<div class="canvas-wrap drawing"><canvas id="i-cv" aria-label="옷 사진"></canvas></div><p class="note">노란 칸이 옷만 감싸도록 사진 위에서 끌어서 다시 그려 주세요.</p>
     <div class="chips" id="i-desc"></div>
-    ${ctx.kind === "lost" ? `<div class="field"><span class="lbl">옷 종류</span>${seg("i-type", [["top", "상의"], ["outer", "외투·우의"], ["bottom", "하의"]], st.type)}</div>
-    <div class="field"><span class="lbl">찾을 범위</span>${seg("i-range", [["1", "오늘"], ["5", "최근 5수업일"], ["all", "전체"]], st.range)}</div>
+    ${ctx.kind === "lost" ? `<div class="field"><span class="lbl">찾을 범위</span>${seg("i-range", [["1", "오늘"], ["5", "최근 5수업일"], ["all", "전체"]], st.range)}</div>
     <div class="field"><label for="i-cls">수업 (어디서 발견했는지 알면)</label><select id="i-cls"><option value="">모든 수업</option>${names.map(n => `<option>${esc(n)}</option>`).join("")}</select></div>` : ""}
     <button class="btn primary" id="i-go" type="button">${ctx.kind === "lost" ? "주인 후보 찾기" : "이 옷으로 찾기"}</button>`;
   const cv = main.querySelector("#i-cv"), x = cv.getContext("2d");
   const draw = () => { cv.width = src.width; cv.height = src.height; x.drawImage(src, 0, 0); const d = st.drag, b = d ? { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) } : st.box;
     x.fillStyle = "rgba(10,20,18,.45)"; x.fillRect(0, 0, src.width, b.y); x.fillRect(0, b.y + b.h, src.width, src.height - b.y - b.h); x.fillRect(0, b.y, b.x, b.h); x.fillRect(b.x + b.w, b.y, src.width - b.x - b.w, b.h);
     x.lineWidth = Math.max(3, src.width / 200); x.strokeStyle = "#f4c542"; x.strokeRect(b.x, b.y, b.w, b.h); };
-  const desc = () => { main.querySelector("#i-desc").innerHTML = `<span class="lbl">앱이 본 옷:</span>` + chipsHTML(describe(extract(src, st.box), st.type === "outer")); };
+  const desc = () => { main.querySelector("#i-desc").innerHTML = `<span class="lbl">앱이 본 옷:</span>` + chipsHTML(describe(extract(src, st.box))); };
   draw(); desc();
   cv.addEventListener("pointerdown", e => { const p = canvasPoint(cv, e); st.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; cv.setPointerCapture(e.pointerId); });
   cv.addEventListener("pointermove", e => { if (!st.drag) return; const p = canvasPoint(cv, e); st.drag.x1 = p.x; st.drag.y1 = p.y; draw(); });
   cv.addEventListener("pointerup", () => { const d = st.drag; if (!d) return; st.drag = null; const b = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) }; if (b.w > 20 && b.h > 20) st.box = b; draw(); desc(); });
-  if (ctx.kind === "lost") { bindSeg(main, "i-type", v => { st.type = v; desc(); }); bindSeg(main, "i-range", v => st.range = v); main.querySelector("#i-cls").addEventListener("change", e => st.cls = e.target.value); }
+  if (ctx.kind === "lost") { bindSeg(main, "i-range", v => st.range = v); main.querySelector("#i-cls").addEventListener("change", e => st.cls = e.target.value); }
   main.querySelector("#i-go").addEventListener("click", async () => {
     const q = extract(src, st.box), thumb = cropURL(src, st.box, 240);
     closeLayer(el);
@@ -789,27 +784,25 @@ function sessionsInRange(range, cls) {
   const today = ymd(new Date());
   return S.sessions.filter(s => !sessionExpired(s) && (!cls || s.name === cls) && (s.sample || range === "all" || (range === "1" ? s.date === today : classDaysSince(s.date) <= 5)));
 }
-function compareTo(q, k, type) {
-  /* outer search also compares with tops: some children wore their jacket in the class photo */
-  if (type === "outer") {
-    const a = k.feats.outer ? { ...similarity(q, k.feats.outer, "outer"), via: "외투 사진" } : null;
-    const b = k.feats.top ? { ...similarity(q, k.feats.top, "outer"), via: "입고 있던 옷" } : null;
-    return [a, b].filter(Boolean).sort((x, y) => y.total - x.total)[0] || null;
-  }
-  return k.feats[type] ? { ...similarity(q, k.feats[type]), via: type === "top" ? "상의" : "하의" } : null;
+/* one kind of clothing (V0.1.4): compare with what the child wore in the class photo and,
+   if there was one, with the jacket/raincoat from the outerwear photo; the better match counts */
+function compareTo(q, k) {
+  const a = k.feats.top ? { ...similarity(q, k.feats.top), via: "수업 사진" } : null;
+  const b = k.feats.outer ? { ...similarity(q, k.feats.outer, "outer"), via: "외투 사진" } : null;
+  return [a, b].filter(Boolean).sort((x, y) => y.total - x.total)[0] || null;
 }
 async function runLost(q, thumb, st) {
   const ss = sessionsInRange(st.range, st.cls), ids = new Set(ss.map(s => s.id)), byId = new Map(ss.map(s => [s.id, s]));
   const kids = (await DB.all("kids")).filter(k => ids.has(k.sessionId));
   const ranked = kids.map(k => ({ k, s: byId.get(k.sessionId), sim: compareTo(q, k, st.type) })).filter(r => r.sim).sort((a, b) => b.sim.total - a.sim.total).slice(0, 5);
   const report = { id: uid(), kind: "lost", createdAt: Date.now(), status: "checking", type: st.type, range: st.range, compared: kids.length,
-    item: { thumb, desc: describe(q, st.type === "outer").text, chips: describe(q, st.type === "outer") },
+    item: { thumb, desc: describe(q).text, chips: describe(q) },
     cands: ranked.map(r => candOf(r.k, r.s, r.sim, st.type)), sessionIds: [...new Set(ranked.map(r => r.s.id))] };
   await DB.put("reports", report); await reload();
   openReport(report.id);
 }
 function candOf(k, s, sim, type) {
-  const crop = type === "outer" ? (sim.via === "외투 사진" ? k.crops.outer : k.crops.top) : k.crops[type];
+  const crop = sim.via === "외투 사진" ? k.crops.outer : k.crops.top;
   return { kidId: k.id, sessionId: s.id, face: k.face, crop, score: +sim.total.toFixed(3), color: +sim.color.toFixed(3), pattern: +sim.pattern.toFixed(3), via: sim.via,
     meta: `${s.name}${s.place ? " · " + s.place : ""} · ${fmtDate(s.date)} ${s.start || ""} · ${k.photo}장 ${k.no}번`, classId: s.classId, sample: !!s.sample, mismatch: !!s.mismatch, no: k.no, sName: s.name };
 }
@@ -835,18 +828,15 @@ function swapStart(b) {
 async function swapPickKid(s) {
   const kids = (await DB.all("kids")).filter(k => k.sessionId === s.id).sort((a, b) => a.no - b.no);
   const { el, main } = openPage(`연락 온 아이 고르기`);
-  let sel = null, type = "top";
+  let sel = null; const type = "cloth";
   const paint = () => {
     const k = kids.find(x => x.id === sel);
     const has = t => k && k.crops[t];
     main.innerHTML = `<p class="muted">${esc(s.name)} · ${fmtDate(s.date)} · 얼굴을 보고 연락 온 아이를 골라 주세요.</p>
       <div class="facegrid">${kids.map(x => `<button class="pick" type="button" data-k="${x.id}" aria-pressed="${x.id === sel}"><img src="${x.face}" alt="${x.no}번 아이">${x.no}번</button>`).join("")}</div>
-      ${k ? `<div class="field"><span class="lbl">바뀐 옷</span>${seg("w-type", [["top", "상의"], ["outer", "외투·우의"], ["bottom", "하의"]], type)}</div>
-        ${has(type) ? `<div class="row"><img class="thumb lg" src="${k.crops[type]}" alt="${k.no}번 아이의 옷"><span class="sp">${k.no}번 아이의 ${fmtDate(s.date)} ${type === "top" ? "상의" : type === "outer" ? "외투" : "하의"}<br><span class="small">${chipsHTML(describe(k.feats[type], type === "outer"))}</span></span></div>
-          <button class="btn tag" id="w-item" type="button">들고 온 남의 옷 찍기</button><button class="btn primary" id="w-go" type="button">옷 없음 · 비슷한 옷 입은 아이 찾기</button>`
-        : `<p class="note">이 아이의 ${type === "outer" ? "외투는 외투 사진에 없었어요" : "하의는 사진에 안 보였어요"}. 들고 온 옷이 있으면 찍어서 찾을 수 있어요.</p><button class="btn tag" id="w-item" type="button">들고 온 남의 옷 찍기</button>`}` : ""}`;
+      ${k ? `${["top", "outer"].filter(t => has(t)).map(t => `<div class="row"><img class="thumb lg" src="${k.crops[t]}" alt="${k.no}번 아이의 옷"><span class="sp">${k.no}번 아이의 ${fmtDate(s.date)} 옷 (${t === "outer" ? "외투 사진" : "수업 사진"})<br><span class="small">${chipsHTML(describe(k.feats[t]))}</span></span></div>`).join("")}
+          <button class="btn tag" id="w-item" type="button">들고 온 남의 옷 찍기</button>${has("top") || has("outer") ? `<button class="btn primary" id="w-go" type="button">옷 없음 · 비슷한 옷 입은 아이 찾기</button>` : ""}` : ""}`;
     main.querySelectorAll("[data-k]").forEach(x => x.addEventListener("click", () => { sel = x.dataset.k; paint(); }));
-    if (k) bindSeg(main, "w-type", v => { type = v; paint(); });
     main.querySelector("#w-go")?.addEventListener("click", () => { closeLayer(el); runSwap(s, k, type, null); });
     main.querySelector("#w-item")?.addEventListener("click", async () => {
       const f = await pickFile(true); if (!f) return; let c; try { c = toCanvas(await loadImageFile(f), 1200); } catch (e) { toast("사진을 열지 못했어요."); return; }
@@ -860,16 +850,15 @@ async function runSwap(s, k, type, brought) {
   for (const x of ss) { x.extra = Math.max(x.extra || 0, S.retention); } await DB.put("sessions", ss);
   const kids = (await DB.all("kids")).filter(x => ids.has(x.sessionId) && x.id !== k.id);
   const flagged = new Set(); ss.forEach(x => (x.similarPairs || []).forEach(p => { if (x.id === s.id && (p.a === k.no || p.b === k.no)) flagged.add(x.id + "-" + ((p.a === k.no ? p.b : p.a) - 1)); }));
-  const mine = k.feats[type];
+  const mine = [k.feats.top, k.feats.outer].filter(Boolean);
   const score = x => {
-    const a = mine ? compareTo(mine, x, type) : null, b = brought ? compareTo(brought.q, x, type) : null;
-    const best = [a, b].filter(Boolean).sort((p, q) => q.total - p.total)[0]; if (!best) return null;
+    const best = [...mine.map(f => compareTo(f, x)), brought ? compareTo(brought.q, x) : null].filter(Boolean).sort((p, q) => q.total - p.total)[0]; if (!best) return null;
     return { ...best, total: Math.min(1, best.total + (flagged.has(x.id) ? 0.05 : 0)) };
   };
   const ranked = kids.map(x => ({ k: x, s: byId.get(x.sessionId), sim: score(x) })).filter(r => r.sim).sort((a, b) => b.sim.total - a.sim.total).slice(0, 5);
   const report = { id: uid(), kind: "swap", createdAt: Date.now(), status: "checking", type, compared: kids.length,
-    subject: { kidId: k.id, face: k.face, crop: k.crops[type] || "", label: `${s.name} ${k.no}번 · ${fmtDate(s.date)}`, classId: s.classId, sName: s.name, no: k.no },
-    item: brought ? { thumb: brought.thumb, desc: describe(brought.q, type === "outer").text, chips: describe(brought.q, type === "outer") } : null,
+    subject: { kidId: k.id, face: k.face, crop: k.crops.top || k.crops.outer || "", label: `${s.name} ${k.no}번 · ${fmtDate(s.date)}`, classId: s.classId, sName: s.name, no: k.no },
+    item: brought ? { thumb: brought.thumb, desc: describe(brought.q).text, chips: describe(brought.q) } : null,
     cands: ranked.map(r => Object.assign(candOf(r.k, r.s, r.sim, type), { flagged: flagged.has(r.k.id), same: r.s.id === s.id })),
     sessionIds: [...ids] };
   await DB.put("reports", report); await reload(); openReport(report.id);
@@ -880,7 +869,7 @@ async function openReport(id) {
   await reload();
   const r = S.reports.find(x => x.id === id); if (!r) return;
   const { el, main } = openPage(r.kind === "swap" ? "바뀐 옷 리포트" : "분실 옷 리포트");
-  const typeName = { top: "상의", outer: "외투·우의", bottom: "하의" }[r.type];
+  const typeName = { top: "상의", outer: "외투·우의", bottom: "하의" }[r.type] || "옷";
   const paint = () => {
     const c = r.cands, close = c.length > 1 && c[0].score - c[1].score < 0.03;
     const head = r.kind === "lost"
@@ -896,7 +885,7 @@ async function openReport(id) {
           <div class="meter"><i style="width:${pct}%"></i></div>
           <p class="small muted">${esc(x.meta)} · ${esc(x.via)} · 색 ${Math.round(x.color * 100)}% · 무늬 ${Math.round(x.pattern * 100)}%${x.mismatch ? " · 인원이 안 맞은 회차" : ""}</p>
           ${r.status === "checking" ? `<button class="btn sm" data-own="${i}" type="button">${r.kind === "swap" ? "이 아이와 바뀜" : "이 아이가 주인"}</button>` : ""}</div>`; }).join("")}</div>`
-        : `<div class="card empty"><b>비교할 아이가 없어요</b><span>${r.type === "outer" ? "외투 사진이 있는 수업이 없거나, " : ""}찾을 범위에 저장된 수업이 없어요.</span></div>`}
+        : `<div class="card empty"><b>비교할 아이가 없어요</b><span>찾을 범위에 저장된 수업이 없어요.</span></div>`}
       <div id="r-act"></div>
       ${r.status === "checking" ? `<button class="btn" id="r-none" type="button">${r.kind === "swap" ? "찾지 못함" : "주인 없음"}</button>` : `<button class="btn" id="r-reopen" type="button">다시 확인 중으로</button>`}
       <button class="btn ghost" id="r-del" type="button">리포트 지우기</button>`;
@@ -1143,7 +1132,7 @@ async function seedSample() {
     photos: [{ canvas: c, kids: faces.map(f => ({ face: f })), quality: { issues: [] } }] };
   const kids = allKids(draft); gradeKids(kids, c.width, c.height); kids.forEach(k => { k.feat = { top: extract(c, regions(k.face).top) }; });
   const sid = uid(), date = ymd(new Date(draft.takenAt));
-  const recs = kids.map((k, i) => { const r = regions(k.face); return { id: sid + "-" + i, sessionId: sid, no: i + 1, photo: 1, grade: k.grade, reasons: k.reasons, face: cropURL(c, r.face, 160), crops: { top: cropURL(c, r.top, 200), bottom: cropURL(c, r.bottom, 200) }, feats: { top: k.feat.top, bottom: extract(c, clip(r.bottom, c.width, c.height)) } }; });
+  const recs = kids.map((k, i) => { const r = regions(k.face); return { id: sid + "-" + i, sessionId: sid, no: i + 1, photo: 1, grade: k.grade, reasons: k.reasons, face: cropURL(c, r.face, 160), crops: { top: cropURL(c, r.top, 200) }, feats: { top: k.feat.top } }; });
   await DB.put("kids", recs);
   await DB.put("sessions", { id: sid, classId: null, name: draft.cls.name, place: "체육관", teacher: "", start: "", end: "", date, takenAt: draft.takenAt, expected: recs.length, kidCount: recs.length, photoCount: 1, outerCount: 0, mismatch: null, similarPairs: [], extra: 0, ackLeave: true, sample: true });
   await setMeta("sampleSeeded", true);
